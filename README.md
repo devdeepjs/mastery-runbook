@@ -1,6 +1,6 @@
 # Mastery Runbook
 
-A universal, zero-dependency **Interactive GitBook & Blind Drill Engine** — packaged as a portable AI Agent Skill (works with **Hermes Agent**, **Claude Code**, **Cursor**, **Codex**, or standalone Python 3).
+A universal, zero-dependency **Interactive GitBook & Blind Drill Engine** — packaged as a portable AI Agent Skill (works with **Pi**, **Hermes Agent**, **Claude Code**, **Cursor**, **Codex**, or standalone Python 3).
 
 Turn any dense technical subject — university/cert exams, DSA pattern maps, System Design E2E, distributed systems papers, bookmarks, or codebases — into a local interactive study portal:
 
@@ -14,15 +14,24 @@ Turn any dense technical subject — university/cert exams, DSA pattern maps, Sy
 
 ## Quick Install on Any Laptop
 
-### Option 1 — One-Line Clone + Install
+### Pi (1-Command Native Package Install)
+```bash
+pi install git:github.com/devdeepjs/mastery-runbook
+```
+Then in Pi, invoke it anytime with `/skill:mastery-runbook` (or just ask Pi to build a mastery runbook).
+
+### Option 2 — Clone + Auto-Installer (Pi, Hermes, Claude Code, Cursor, Codex)
 ```bash
 git clone https://github.com/devdeepjs/mastery-runbook.git
 cd mastery-runbook
-./install.sh          # auto-installs into Hermes, Claude Code, Cursor, or Codex if present
+./install.sh
 ```
 
-### Option 2 — Direct Clone into Your Agent's Skills Folder
+### Option 3 — Direct Clone into Your Agent's Skills Folder
 ```bash
+# Pi (user-global)
+git clone https://github.com/devdeepjs/mastery-runbook.git ~/.pi/agent/skills/mastery-runbook
+
 # Hermes Agent
 git clone https://github.com/devdeepjs/mastery-runbook.git ~/.hermes/skills/productivity/mastery-runbook
 

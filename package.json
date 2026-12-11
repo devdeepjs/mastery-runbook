@@ -1,0 +1,14 @@
+{
+  "name": "mastery-runbook",
+  "version": "1.0.0",
+  "description": "Universal AI agent skill & zero-dependency Python GitBook + blind quiz runbook engine",
+  "license": "MIT",
+  "keywords": ["pi-package", "agent-skill", "gitbook", "active-recall"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/devdeepjs/mastery-runbook.git"
+  },
+  "pi": {
+    "skills": ["."]
+  }
+}

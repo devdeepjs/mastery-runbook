@@ -23,6 +23,10 @@ if [ "${1:-}" = "--target" ] && [ -n "${2:-}" ]; then
   exit 0
 fi
 
+if [ -d "$HOME/.pi/agent" ]; then
+  copy_skill "$HOME/.pi/agent/skills/$SKILL_NAME"
+  INSTALLED=$((INSTALLED + 1))
+fi
 if [ -d "$HOME/.hermes" ]; then
   copy_skill "$HOME/.hermes/skills/productivity/$SKILL_NAME"
   INSTALLED=$((INSTALLED + 1))
@@ -41,7 +45,7 @@ if [ -d "$HOME/.codex" ]; then
 fi
 
 if [ "$INSTALLED" -eq 0 ]; then
-  echo "No standard agent home (~/.hermes, ~/.claude, ~/.cursor, ~/.codex) detected."
+  echo "No standard agent home (~/.pi/agent, ~/.hermes, ~/.claude, ~/.cursor, ~/.codex) detected."
   echo "Run: ./install.sh --target /path/to/your/skills/$SKILL_NAME"
   exit 1
 fi
