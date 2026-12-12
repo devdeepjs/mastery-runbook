@@ -55,6 +55,21 @@
       "options": [],
       "correct": ["Concise key answer shown on reveal."],
       "why": "Detailed explanation, complexity, and edge case to verify your spoken/written recall."
+    },
+    {
+      "id": "mod1-code1",
+      "module": "mod1",
+      "num": 4,
+      "section": "Coding Exercise",
+      "type": "Code",
+      "lang": "cpp",
+      "leetcode_url": "https://leetcode.com/problems/subarray-sum-equals-k/",
+      "prompt": "Implement `int subarraySum(const vector<int>& nums, int k)` in O(N) handling negative numbers.",
+      "starter_code": "int subarraySum(const vector<int>& nums, int k) {\n    // Write your solution here\n    return 0;\n}",
+      "solution_code": "int subarraySum(const vector<int>& nums, int k) {\n    unordered_map<long long, int> freq;\n    freq[0] = 1;\n    long long pref = 0;\n    int ans = 0;\n    for (int x : nums) {\n        pref += x;\n        if (auto it = freq.find(pref - k); it != freq.end()) ans += it->second;\n        freq[pref]++;\n    }\n    return ans;\n}",
+      "test_code": "int main() {\n    assert(subarraySum({1, 1, 1}, 2) == 2);\n    assert(subarraySum({1, -1, 0}, 0) == 3);\n    cout << \"Passed 2/2 tests!\" << endl;\n    return 0;\n}",
+      "correct": ["PASS"],
+      "why": "Prefix sum + HashMap seeded with freq[0] = 1 handles negatives where sliding window breaks."
     }
   ]
 }

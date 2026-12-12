@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Mastery Runbook — Universal Interactive GitBook & Blind Drill Engine.
+"""Mastery Runbook — Universal Interactive GitBook, Blind Drill & Coding Arena Engine.
 
 Zero-dependency Python 3 server that turns any folder of Markdown chapters +
 questions.json into an interactive study runbook with blind quizzes, active
-recall cards, wrong/flagged retest queues, balanced mock exams, and global search.
+recall cards, runnable coding exercises (C++ / Python / JS), wrong/flagged
+retest queues, balanced mock exams, and global search.
 
 Usage:
   python3 runbook_server.py --dir ./my-runbook --port 8742 --open
-  python3 runbook_server.py --dir ./my-runbook --validate
+  python3 runbook_server.py --dir ./my-runbook --validate [--test-solutions]
   python3 runbook_server.py --init ./my-new-runbook
 """
 
@@ -15,7 +16,9 @@ import argparse
 import json
 import mimetypes
 import os
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -31,6 +34,7 @@ def default_state() -> dict:
         "chapters_done": {},
         "attempts": {},
         "flagged": {},
+        "code_drafts": {},
         "mock_history": [],
     }
 
@@ -68,6 +72,7 @@ def discover_local_files(files_dir: Path) -> list:
                 "title": p.name,
                 "url": "/files/" + urllib.parse.quote(rel),
                 "kind": p.suffix.lstrip(".").lower() or "file",
+                "category": "Local Files",
             })
     return items
 
@@ -99,7 +104,7 @@ def load_bundle(runbook_dir: Path) -> dict:
             "goal_label": manifest.get("goal_label", f"Target: ≥{manifest.get('pass_threshold', 80)}%"),
             "pass_threshold": int(manifest.get("pass_threshold", 80)),
             "blueprint_title": manifest.get("blueprint_title", "Mastery Blueprint"),
-            "blueprint_banner": manifest.get("blueprint_banner", "<strong>Protocol:</strong> Read one concise chapter first to lock the mental model, <em>then</em> immediately hit that chapter's Blind Quiz with answers hidden."),
+            "blueprint_banner": manifest.get("blueprint_banner", "<strong>Protocol:</strong> Read one concise chapter first to lock the mental model, <em>then</em> immediately hit that chapter's Blind Quiz & Coding Drills with answers hidden."),
             "mock_title": manifest.get("mock_title", "Balanced Mixed Simulation"),
             "mock_count": int(manifest.get("mock_count", 20)),
         },
@@ -110,7 +115,117 @@ def load_bundle(runbook_dir: Path) -> dict:
     }
 
 
-def validate_runbook(runbook_dir: Path) -> int:
+def execute_code_question(q: dict, user_code: str) -> dict:
+    lang = (q.get("lang") or "cpp").lower()
+    test_harness = q.get("test_code") or ""
+    t0 = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="mrb_code_") as tmpdir:
+        tmp = Path(tmpdir)
+        if lang in ("cpp", "c++"):
+            full_src = (
+                "#include <iostream>\n#include <vector>\n#include <string>\n"
+                "#include <algorithm>\n#include <unordered_map>\n#include <unordered_set>\n"
+                "#include <map>\n#include <set>\n#include <queue>\n#include <deque>\n"
+                "#include <stack>\n#include <numeric>\n#include <climits>\n#include <cmath>\n"
+                "#include <functional>\n#include <cassert>\n#include <tuple>\n#include <bitset>\n"
+                "using namespace std;\n\n"
+                + user_code
+                + "\n\n"
+                + test_harness
+                + "\n"
+            )
+            src_file = tmp / "solution.cpp"
+            bin_file = tmp / "solution.out"
+            src_file.write_text(full_src, encoding="utf-8")
+            comp = subprocess.run(
+                ["clang++", "-std=c++20", "-O2", str(src_file), "-o", str(bin_file)],
+                capture_output=True,
+                text=True,
+                timeout=12,
+            )
+            if comp.returncode != 0:
+                return {
+                    "passed": False,
+                    "stage": "compile",
+                    "output": (comp.stderr or comp.stdout)[-2500:],
+                    "elapsed_ms": int((time.monotonic() - t0) * 1000),
+                }
+            try:
+                run = subprocess.run(
+                    [str(bin_file)],
+                    capture_output=True,
+                    text=True,
+                    timeout=4,
+                )
+            except subprocess.TimeoutExpired:
+                return {
+                    "passed": False,
+                    "stage": "timeout",
+                    "output": "Time Limit Exceeded (4.0s) — check for infinite loops (e.g., binary search mid or missing visited/pointer advance).",
+                    "elapsed_ms": int((time.monotonic() - t0) * 1000),
+                }
+            out = ((run.stdout or "") + ("\n" + run.stderr if run.stderr else "")).strip()
+            return {
+                "passed": run.returncode == 0,
+                "stage": "run",
+                "output": out[-2500:] or ("All test cases passed!" if run.returncode == 0 else f"Exited with code {run.returncode}"),
+                "elapsed_ms": int((time.monotonic() - t0) * 1000),
+            }
+        elif lang in ("py", "python", "python3"):
+            full_src = user_code + "\n\n" + test_harness + "\n"
+            src_file = tmp / "solution.py"
+            src_file.write_text(full_src, encoding="utf-8")
+            try:
+                run = subprocess.run(
+                    [sys.executable, str(src_file)],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+            except subprocess.TimeoutExpired:
+                return {
+                    "passed": False,
+                    "stage": "timeout",
+                    "output": "Time Limit Exceeded (5.0s).",
+                    "elapsed_ms": int((time.monotonic() - t0) * 1000),
+                }
+            out = ((run.stdout or "") + ("\n" + run.stderr if run.stderr else "")).strip()
+            return {
+                "passed": run.returncode == 0,
+                "stage": "run",
+                "output": out[-2500:] or ("All test cases passed!" if run.returncode == 0 else f"Exited with code {run.returncode}"),
+                "elapsed_ms": int((time.monotonic() - t0) * 1000),
+            }
+        elif lang in ("js", "javascript", "node", "ts"):
+            full_src = user_code + "\n\n" + test_harness + "\n"
+            src_file = tmp / "solution.js"
+            src_file.write_text(full_src, encoding="utf-8")
+            try:
+                run = subprocess.run(
+                    ["node", str(src_file)],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+            except subprocess.TimeoutExpired:
+                return {
+                    "passed": False,
+                    "stage": "timeout",
+                    "output": "Time Limit Exceeded (5.0s).",
+                    "elapsed_ms": int((time.monotonic() - t0) * 1000),
+                }
+            out = ((run.stdout or "") + ("\n" + run.stderr if run.stderr else "")).strip()
+            return {
+                "passed": run.returncode == 0,
+                "stage": "run",
+                "output": out[-2500:] or ("All test cases passed!" if run.returncode == 0 else f"Exited with code {run.returncode}"),
+                "elapsed_ms": int((time.monotonic() - t0) * 1000),
+            }
+        else:
+            return {"passed": False, "stage": "config", "output": f"Unsupported language: {lang}", "elapsed_ms": 0}
+
+
+def validate_runbook(runbook_dir: Path, test_solutions: bool = False) -> int:
     errors = []
     warnings = []
     mpath = runbook_dir / "manifest.json"
@@ -157,6 +272,7 @@ def validate_runbook(runbook_dir: Path) -> int:
             errors.append(f"Chapter '{cid}' references unknown quiz module '{qref}'")
 
     seen_qids = set()
+    code_cnt = 0
     for q in qdata.get("questions", []):
         qid = q.get("id")
         if not qid:
@@ -168,7 +284,7 @@ def validate_runbook(runbook_dir: Path) -> int:
         if q.get("module") not in module_ids:
             errors.append(f"Question '{qid}' references unknown module '{q.get('module')}'")
         qtype = q.get("type", "MCQ")
-        if qtype not in ("MCQ", "Multiple Answers", "Recall"):
+        if qtype not in ("MCQ", "Multiple Answers", "Recall", "Code"):
             errors.append(f"Question '{qid}' has unsupported type '{qtype}'")
         if qtype in ("MCQ", "Multiple Answers"):
             opt_keys = {o.get("key") for o in q.get("options", [])}
@@ -177,6 +293,16 @@ def validate_runbook(runbook_dir: Path) -> int:
             correct = q.get("correct", [])
             if not correct or any(c not in opt_keys for c in correct):
                 errors.append(f"Question '{qid}' correct keys {correct} not in options {sorted(opt_keys)}")
+        elif qtype == "Code":
+            code_cnt += 1
+            if not (q.get("starter_code") or "").strip():
+                errors.append(f"Code question '{qid}' missing 'starter_code'")
+            if not (q.get("test_code") or "").strip():
+                errors.append(f"Code question '{qid}' missing 'test_code'")
+            if test_solutions and (q.get("solution_code") or "").strip():
+                res = execute_code_question(q, q["solution_code"])
+                if not res["passed"]:
+                    errors.append(f"Code question '{qid}' solution_code failed test_code ({res['stage']}): {res['output']}")
         if not (q.get("why") or "").strip():
             warnings.append(f"Question '{qid}' has empty 'why' explanation")
         fig = q.get("figure_img")
@@ -184,7 +310,7 @@ def validate_runbook(runbook_dir: Path) -> int:
             errors.append(f"Question '{qid}' references missing figure: figures/{fig}")
 
     print(f"Runbook:  {manifest.get('title', runbook_dir.name)} ({runbook_dir})")
-    print(f"Chapters: {len(chapters)} | Modules: {len(module_ids)} | Questions: {len(seen_qids)}")
+    print(f"Chapters: {len(chapters)} | Modules: {len(module_ids)} | Questions: {len(seen_qids)} (Code exercises: {code_cnt})")
     for w in warnings:
         print(f"WARN: {w}")
     for e in errors:
@@ -203,11 +329,11 @@ def init_runbook(target_dir: Path) -> int:
     manifest = {
         "id": target_dir.name,
         "title": f"{target_dir.name.replace('-', ' ').title()} · Mastery Runbook",
-        "subtitle": "Concise Mental Models + Blind Drills + Trap Sheet",
+        "subtitle": "Concise Mental Models + Blind Drills + Coding Arena + Trap Sheet",
         "goal_label": "Target: ≥80% Mastery",
         "pass_threshold": 80,
         "blueprint_title": "Mastery Blueprint",
-        "blueprint_banner": "<strong>Protocol:</strong> Read each chapter completely to lock the mental model and invariants, <em>then</em> hit that chapter's Blind Quiz before moving on.",
+        "blueprint_banner": "<strong>Protocol:</strong> Read each chapter completely to lock the mental model and invariants, <em>then</em> hit that chapter's Blind Quiz & Coding Exercises before moving on.",
         "mock_title": "Balanced Mixed Simulation",
         "mock_count": 10,
         "chapters": [
@@ -273,18 +399,32 @@ def init_runbook(target_dir: Path) -> int:
                 "num": 2,
                 "section": "Self-Check",
                 "type": "Recall",
-                "prompt": "Closed-book check: What are the three mandatory parts of a Mastery Runbook?",
+                "prompt": "Closed-book check: What are the four question types supported by Mastery Runbook?",
                 "figure": "",
                 "figure_img": None,
                 "options": [],
-                "correct": ["1) Concise mechanism-first chapters, 2) Paired blind quizzes + wrong/flagged retest queue, 3) Final numbered Trap Cheat Sheet."],
-                "why": "Chapters build the mental model, blind drills lock retrieval, and the trap sheet compresses last-minute distinctions.",
+                "correct": ["MCQ, Multiple Answers, Recall (self-graded), and Code (compiled & tested locally)."],
+                "why": "Concept drills test mechanisms and edge-case traps; Code exercises verify you can write the invariant bug-free by hand.",
             },
+            {
+                "id": "m1-code1",
+                "module": "m1",
+                "num": 3,
+                "section": "Coding Exercise",
+                "type": "Code",
+                "lang": "cpp",
+                "prompt": "Implement `int sumSubarrayK(const vector<int>& a, int k)` returning the number of contiguous subarrays summing to `k` (negatives allowed).",
+                "starter_code": "int sumSubarrayK(const vector<int>& a, int k) {\n    // Write your O(N) Prefix + HashMap solution here\n    return 0;\n}",
+                "solution_code": "int sumSubarrayK(const vector<int>& a, int k) {\n    unordered_map<long long, int> freq;\n    freq[0] = 1;\n    long long pref = 0;\n    int ans = 0;\n    for (int x : a) {\n        pref += x;\n        if (auto it = freq.find(pref - k); it != freq.end()) ans += it->second;\n        freq[pref]++;\n    }\n    return ans;\n}",
+                "test_code": "int main() {\n    assert(sumSubarrayK({1, 1, 1}, 2) == 2);\n    assert(sumSubarrayK({1, 2, 3}, 3) == 2);\n    assert(sumSubarrayK({1, -1, 0}, 0) == 3);\n    cout << \"Passed 3/3 test cases!\" << endl;\n    return 0;\n}",
+                "correct": ["PASS"],
+                "why": "Seed `freq[0] = 1` for empty prefix, accumulate `pref += x`, add `freq[pref - k]` via `.find()` (avoiding bracket insertion), then increment `freq[pref]++`."
+            }
         ],
     }
     (target_dir / "questions.json").write_text(json.dumps(questions, indent=2) + "\n", encoding="utf-8")
     print(f"Initialized starter runbook at {target_dir}")
-    return validate_runbook(target_dir)
+    return validate_runbook(target_dir, test_solutions=True)
 
 
 HTML_UI = r"""<!DOCTYPE html>
@@ -325,6 +465,7 @@ header.top {
 .pill { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-card); font-weight: 600; }
 .pill.pass { background: var(--green-soft); border-color: rgba(34,197,94,0.4); color: var(--green); }
 .pill.warn { background: var(--amber-soft); border-color: rgba(245,158,11,0.4); color: var(--amber); }
+.pill.code-pill { background: var(--accent-soft); border-color: rgba(59,130,246,0.45); color: #93c5fd; }
 .btn {
   background: var(--bg-card); color: var(--text); border: 1px solid var(--border); border-radius: 7px;
   padding: 6px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; text-decoration: none;
@@ -391,7 +532,19 @@ html[data-theme="light"] .md pre { background: #0f172a; color: #e2e8f0; }
 .q-actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
 .why-box { margin-top: 13px; padding: 12px 14px; border-radius: 8px; border-left: 3px solid var(--green); background: var(--bg-elev); font-size: 13.5px; line-height: 1.55; }
 .why-box.bad { border-left-color: var(--red); }
-.res-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 10px; margin-top: 14px; }
+.code-editor {
+  width: 100%; min-height: 210px; background: #090d14; color: #e2e8f0; border: 1px solid var(--border);
+  border-radius: 8px; padding: 12px 14px; font-family: var(--mono); font-size: 13px; line-height: 1.5;
+  resize: vertical; outline: none; tab-size: 4;
+}
+.code-editor:focus { border-color: var(--accent); }
+.code-out {
+  margin-top: 10px; padding: 11px 14px; border-radius: 8px; font-family: var(--mono); font-size: 12.5px;
+  white-space: pre-wrap; background: #090d14; border: 1px solid var(--border); color: #cbd5e1;
+}
+.code-out.pass { border-color: rgba(34,197,94,0.6); color: #86efac; }
+.code-out.fail { border-color: rgba(239,68,68,0.6); color: #fca5a5; }
+.res-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 10px; margin-top: 10px; margin-bottom: 22px; }
 .res-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 9px; padding: 13px; text-decoration: none; color: var(--text); display: block; }
 .res-card:hover { border-color: var(--accent); }
 .progress-track { height: 6px; background: var(--bg); border-radius: 999px; overflow: hidden; margin: 10px 0 18px; border: 1px solid var(--border); }
@@ -430,6 +583,9 @@ let FILTER = 'all';
 let MOCK_IDS = [];
 let PENDING_MULTI = {};
 let REVEALED_RECALL = {};
+let CODE_BUFFERS = {};
+let CODE_RESULTS = {};
+let CODE_RUNNING = {};
 let SEARCH_Q = '';
 let TIMER_SEC = 0;
 let TIMER_HANDLE = null;
@@ -526,7 +682,7 @@ async function loadAll() {
   MOCK_IDS = JSON.parse(localStorage.getItem(STORAGE_PREFIX + 'mock_ids') || '[]');
   document.title = BUNDLE.meta.title;
   document.getElementById('brandTitle').textContent = BUNDLE.meta.title;
-  document.getElementById('searchBox').placeholder = `Search ${BUNDLE.chapters.length} chapters & ${BUNDLE.questions.length} questions...`;
+  document.getElementById('searchBox').placeholder = `Search ${BUNDLE.chapters.length} chapters & ${BUNDLE.questions.length} drills...`;
   const savedTheme = localStorage.getItem('mrb_theme') || 'dark';
   document.documentElement.setAttribute('data-theme', savedTheme);
   document.getElementById('themeBtn').textContent = savedTheme === 'dark' ? 'Light' : 'Dark';
@@ -551,12 +707,16 @@ function setView(v) {
 
 function getModuleStats(modId) {
   const qs = BUNDLE.questions.filter(q => q.module === modId);
-  let answered = 0, correct = 0;
+  let answered = 0, correct = 0, codeTotal = 0, codeDone = 0;
   for (const q of qs) {
     const a = STATE.attempts[q.id];
-    if (a) { answered++; if (a.correct) correct++; }
+    if (q.type === 'Code') codeTotal++;
+    if (a) {
+      answered++;
+      if (a.correct) { correct++; if (q.type === 'Code') codeDone++; }
+    }
   }
-  return {total: qs.length, answered, correct};
+  return {total: qs.length, answered, correct, codeTotal, codeDone};
 }
 
 function renderHeaderHud() {
@@ -579,6 +739,8 @@ function renderSidebar() {
   const wrongCnt = BUNDLE.questions.filter(q => STATE.attempts[q.id] && !STATE.attempts[q.id].correct).length;
   const flagCnt = Object.keys(STATE.flagged).filter(k => STATE.flagged[k]).length;
   const qCnt = BUNDLE.questions.length;
+  const codeQs = BUNDLE.questions.filter(q => q.type === 'Code');
+  const codePassed = codeQs.filter(q => STATE.attempts[q.id] && STATE.attempts[q.id].correct).length;
 
   let h = `<div class="nav-sec">Overview</div>
     <div class="nav-item ${VIEW==='schedule'?'active':''}" onclick="setView('schedule')"><span>🗺 ${esc(BUNDLE.meta.blueprint_title)}</span><span class="nav-badge">Plan</span></div>`;
@@ -595,7 +757,7 @@ function renderSidebar() {
   }
 
   if (BUNDLE.modules.length) {
-    h += `<div class="nav-sec">2 · Blind Drill Simulator</div>`;
+    h += `<div class="nav-sec">2 · Blind Drill & Code</div>`;
     for (const m of BUNDLE.modules) {
       const st = getModuleStats(m.id);
       const pct = st.answered ? Math.round((st.correct / st.answered) * 100) : null;
@@ -608,12 +770,15 @@ function renderSidebar() {
   }
 
   if (qCnt) {
-    h += `<div class="nav-sec">3 · Retention & Simulation</div>`;
+    h += `<div class="nav-sec">3 · Arena & Retention</div>`;
+    if (codeQs.length) {
+      h += `<div class="nav-item ${VIEW==='coding'?'active':''}" onclick="setView('coding')"><span>💻 Coding Arena (C++)</span><span class="nav-badge ${codePassed===codeQs.length?'done':''}">${codePassed}/${codeQs.length}</span></div>`;
+    }
     h += `<div class="nav-item ${VIEW==='wrong'?'active':''}" onclick="setView('wrong')"><span>🔁 Wrong / Flagged Queue</span><span class="nav-badge">${wrongCnt + flagCnt}</span></div>`;
     h += `<div class="nav-item ${VIEW==='mock'?'active':''}" onclick="setView('mock')"><span>⏱ ${esc(BUNDLE.meta.mock_title)}</span><span class="nav-badge">${Math.min(BUNDLE.meta.mock_count, qCnt)} Qs</span></div>`;
   }
   if (BUNDLE.resources.length) {
-    h += `<div class="nav-item ${VIEW==='resources'?'active':''}" onclick="setView('resources')"><span>📚 Sources & Bookmarks</span><span class="nav-badge">${BUNDLE.resources.length}</span></div>`;
+    h += `<div class="nav-item ${VIEW==='resources'?'active':''}" onclick="setView('resources')"><span>📚 Curated Library</span><span class="nav-badge">${BUNDLE.resources.length}</span></div>`;
   }
   document.getElementById('sidebar').innerHTML = h;
 }
@@ -633,6 +798,51 @@ function revealRecall(qid) { REVEALED_RECALL[qid] = true; renderContent(); }
 function gradeRecall(qid, passed) {
   delete REVEALED_RECALL[qid];
   api('/api/attempt', {id: qid, picked: [passed ? 'PASS' : 'MISS'], self_grade: passed});
+}
+
+function getCodeVal(q) {
+  if (CODE_BUFFERS[q.id] !== undefined) return CODE_BUFFERS[q.id];
+  if (STATE.code_drafts && STATE.code_drafts[q.id]) return STATE.code_drafts[q.id];
+  return q.starter_code || '';
+}
+function onCodeInput(qid, val) { CODE_BUFFERS[qid] = val; }
+function handleCodeTab(e, qid) {
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const ta = e.target;
+    const start = ta.selectionStart, end = ta.selectionEnd;
+    ta.value = ta.value.substring(0, start) + '    ' + ta.value.substring(end);
+    ta.selectionStart = ta.selectionEnd = start + 4;
+    CODE_BUFFERS[qid] = ta.value;
+  }
+}
+function resetStarterCode(qid) {
+  const q = BUNDLE.questions.find(x => x.id === qid);
+  if (!q) return;
+  CODE_BUFFERS[qid] = q.starter_code || '';
+  delete CODE_RESULTS[qid];
+  renderContent();
+}
+async function runCodeExercise(qid) {
+  const q = BUNDLE.questions.find(x => x.id === qid);
+  if (!q) return;
+  const code = getCodeVal(q);
+  CODE_BUFFERS[qid] = code;
+  CODE_RUNNING[qid] = true;
+  renderContent();
+  try {
+    const res = await fetch('/api/run_code', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({id: qid, code})
+    });
+    const data = await res.json();
+    CODE_RESULTS[qid] = data.result;
+    if (data.state) STATE = data.state;
+  } finally {
+    CODE_RUNNING[qid] = false;
+    render();
+  }
 }
 
 function startNewMock(resetAnswers) {
@@ -677,12 +887,30 @@ function renderQuestionCard(q) {
   const flagged = Boolean(STATE.flagged[q.id]);
   const isMulti = q.type === 'Multiple Answers';
   const isRecall = q.type === 'Recall';
+  const isCode = q.type === 'Code';
   const curPicked = att ? new Set(att.picked) : (PENDING_MULTI[q.id] || new Set());
   const rightSet = new Set(q.correct || []);
-  const revealed = Boolean(REVEALED_RECALL[q.id]) || Boolean(att);
+  const revealed = Boolean(REVEALED_RECALL[q.id]) || (Boolean(att) && !isCode);
 
   let bodyHtml = '';
-  if (isRecall) {
+  if (isCode) {
+    const codeVal = getCodeVal(q);
+    const runRes = CODE_RESULTS[q.id];
+    const running = Boolean(CODE_RUNNING[q.id]);
+    const showSol = Boolean(REVEALED_RECALL[q.id]);
+    const langBadge = (q.lang || 'cpp').toUpperCase();
+    bodyHtml = `
+      <textarea class="code-editor" spellcheck="false" oninput="onCodeInput('${q.id}', this.value)" onkeydown="handleCodeTab(event, '${q.id}')">${esc(codeVal)}</textarea>
+      <div class="q-actions">
+        <button class="btn btn-primary" onclick="runCodeExercise('${q.id}')" ${running ? 'disabled' : ''}>${running ? '⏳ Compiling & Testing...' : '▶ Compile & Run Tests (' + langBadge + ')'}</button>
+        <button class="btn" onclick="resetStarterCode('${q.id}')">↺ Reset Starter</button>
+        <button class="btn" onclick="REVEALED_RECALL['${q.id}']=!REVEALED_RECALL['${q.id}'];renderContent()">${showSol ? 'Hide Reference Solution' : '👁 Peek Reference Solution'}</button>
+        ${q.leetcode_url ? `<a class="btn" href="${esc(q.leetcode_url)}" target="_blank" rel="noopener">LeetCode ↗</a>` : ''}
+      </div>
+      ${runRes ? `<div class="code-out ${runRes.passed ? 'pass' : 'fail'}"><strong>${runRes.passed ? '✅ ALL TESTS PASSED' : '❌ ' + esc((runRes.stage || 'FAILED').toUpperCase())} (${runRes.elapsed_ms || 0} ms)</strong>\n${esc(runRes.output)}</div>` : ''}
+      ${showSol || (att && att.correct) ? `<div class="why-box"><div style="font-weight:700;margin-bottom:6px">Invariant & Reference Explanation</div><div>${esc(q.why)}</div>${showSol && q.solution_code ? `<pre style="margin-top:10px;background:#090d14;padding:11px;border-radius:6px;overflow-x:auto;font-family:var(--mono);font-size:12.5px;color:#cbd5e1"><code>${esc(q.solution_code)}</code></pre>` : ''}</div>` : ''}
+    `;
+  } else if (isRecall) {
     if (!revealed) {
       bodyHtml = `<div class="q-actions"><button class="btn btn-primary" onclick="revealRecall('${q.id}')">Reveal Answer</button></div>`;
     } else {
@@ -717,8 +945,8 @@ function renderQuestionCard(q) {
   return `<div class="q-card ${att ? (att.correct ? 'correct' : 'wrong') : ''}">
     <div class="q-head">
       <div class="q-meta">
-        <span class="pill">${esc(q.module.toUpperCase())} · Q${q.num || ''}</span>
-        <span>${esc(q.type || 'MCQ')}</span>
+        <span class="pill ${isCode ? 'code-pill' : ''}">${esc(q.module.toUpperCase())} · Q${q.num || ''}</span>
+        <span>${isCode ? '💻 Coding Exercise' : esc(q.type || 'MCQ')}</span>
         ${q.section ? `<span>· ${esc(q.section)}</span>` : ''}
       </div>
       <div style="display:flex;gap:6px">
@@ -737,17 +965,18 @@ function renderSchedule() {
   const totalCh = Math.max(1, BUNDLE.chapters.length);
   const pctCh = Math.round((doneCh / totalCh) * 100);
   const firstCh = BUNDLE.chapters[0];
+  const codeQs = BUNDLE.questions.filter(q => q.type === 'Code');
   const chCards = BUNDLE.chapters.map(ch => {
     const done = Boolean(STATE.chapters_done[ch.id]);
     const st = ch.quiz ? getModuleStats(ch.quiz) : null;
     return `<div class="q-card" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
       <div>
         <div style="font-weight:700;font-size:15px">${esc(ch.title)}</div>
-        <div style="font-size:12.5px;color:var(--muted);margin-top:4px">${ch.slot ? `⏱ ${esc(ch.slot)}` : ''}${st ? ` · Blind Drill: ${st.correct}/${st.answered} of ${st.total}` : ''}</div>
+        <div style="font-size:12.5px;color:var(--muted);margin-top:4px">${ch.slot ? `⏱ ${esc(ch.slot)}` : ''}${st ? ` · Drills: ${st.correct}/${st.answered} of ${st.total}${st.codeTotal ? ` (💻 ${st.codeDone}/${st.codeTotal} coded)` : ''}` : ''}</div>
       </div>
       <div style="display:flex;gap:8px">
         <button class="btn ${done?'btn-primary':''}" onclick="setView('${ch.id}')">${done ? 'Review Lesson' : 'Open Lesson'}</button>
-        ${ch.quiz ? `<button class="btn" onclick="setView('quiz:${ch.quiz}')">Drill (${st.total} Qs)</button>` : ''}
+        ${ch.quiz ? `<button class="btn" onclick="setView('quiz:${ch.quiz}')">Drill & Code (${st.total})</button>` : ''}
       </div>
     </div>`;
   }).join('');
@@ -759,6 +988,7 @@ function renderSchedule() {
     <blockquote style="border-left:3px solid var(--green);background:var(--bg-card);padding:12px 15px;border-radius:8px">${BUNDLE.meta.blueprint_banner}</blockquote>
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin:18px 0">
       ${firstCh ? `<button class="btn btn-primary" onclick="setView('${firstCh.id}')">Start ${esc(firstCh.title)}</button>` : ''}
+      ${codeQs.length ? `<button class="btn" onclick="setView('coding')">💻 Coding Arena (${codeQs.length} Problems)</button>` : ''}
       ${BUNDLE.questions.length ? `<button class="btn" onclick="setView('mock')">Run Mixed Sim</button><button class="btn" onclick="setView('wrong')">Wrong / Flagged Queue</button>` : ''}
     </div>
     ${chCards}
@@ -792,7 +1022,7 @@ function renderContent() {
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap">
         <span class="pill">${ch.slot ? '⏱ ' + esc(ch.slot) : esc(ch.title)}</span>
         <div style="display:flex;gap:8px">
-          ${ch.quiz ? `<button class="btn btn-primary" onclick="setView('quiz:${ch.quiz}')">🎯 Jump to Blind Quiz (${getModuleStats(ch.quiz).total} Qs)</button>` : ''}
+          ${ch.quiz ? `<button class="btn btn-primary" onclick="setView('quiz:${ch.quiz}')">🎯 Jump to Blind Quiz & Code (${getModuleStats(ch.quiz).total})</button>` : ''}
           <button class="btn" onclick="api('/api/chapter_done',{id:'${ch.id}'})">${done ? '✓ Lesson Read' : 'Mark Lesson Done'}</button>
         </div>
       </div>
@@ -800,7 +1030,7 @@ function renderContent() {
       <div style="margin-top:32px;padding-top:16px;border-top:1px solid var(--border);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
         ${prev ? `<button class="btn" onclick="setView('${prev.id}')">← ${esc(prev.title)}</button>` : '<span></span>'}
         <div style="display:flex;gap:8px">
-          ${ch.quiz ? `<button class="btn btn-primary" onclick="setView('quiz:${ch.quiz}')">Drill Now →</button>` : ''}
+          ${ch.quiz ? `<button class="btn btn-primary" onclick="setView('quiz:${ch.quiz}')">Drill & Code Now →</button>` : ''}
           ${next ? `<button class="btn" onclick="setView('${next.id}')">${esc(next.title)} →</button>` : ''}
         </div>
       </div>
@@ -819,6 +1049,7 @@ function renderContent() {
       if (FILTER === 'unanswered') return !a;
       if (FILTER === 'wrong') return a && !a.correct;
       if (FILTER === 'flagged') return STATE.flagged[q.id];
+      if (FILTER === 'code') return q.type === 'Code';
       return true;
     });
     const fbtn = (k, lbl) => `<button class="btn ${FILTER===k?'btn-primary':''}" onclick="FILTER='${k}';renderContent()">${lbl}</button>`;
@@ -829,7 +1060,8 @@ function renderContent() {
       </div>
       <div class="q-toolbar">
         <span class="pill ${pct>=bar && st.answered?'pass':''}">Score: ${st.correct} / ${st.answered} (${pct}%) · Total ${st.total}</span>
-        ${fbtn('all', 'All')}
+        ${fbtn('all', 'All (' + allQs.length + ')')}
+        ${st.codeTotal ? fbtn('code', '💻 Coding (' + st.codeDone + '/' + st.codeTotal + ')') : ''}
         ${fbtn('unanswered', 'Unanswered')}
         ${fbtn('wrong', 'Wrong Only')}
         ${fbtn('flagged', 'Flagged')}
@@ -837,6 +1069,15 @@ function renderContent() {
       </div>
       ${shown.length ? shown.map(renderQuestionCard).join('') : '<div class="q-card">No questions match this filter!</div>'}
     `;
+    return;
+  }
+
+  if (VIEW === 'coding') {
+    const qs = BUNDLE.questions.filter(q => q.type === 'Code');
+    const passed = qs.filter(q => STATE.attempts[q.id] && STATE.attempts[q.id].correct).length;
+    el.innerHTML = `<h1>💻 Hands-On Coding Arena (${passed} / ${qs.length} Solved)</h1>
+      <p style="color:var(--muted)">Write C++20 closed-tab by hand right here and click <strong>Compile & Run Tests</strong> (compiled locally via <code>clang++ -std=c++20 -O2</code> against real edge-case assertions).</p>
+      ${qs.map(renderQuestionCard).join('')}`;
     return;
   }
 
@@ -871,12 +1112,23 @@ function renderContent() {
   }
 
   if (VIEW === 'resources') {
-    el.innerHTML = `<h1>Sources, PDFs & Curated Bookmarks</h1>
-      <div class="res-grid">` + BUNDLE.resources.map(r => `
+    const groups = {};
+    for (const r of BUNDLE.resources) {
+      const cat = r.category || 'General Resources';
+      if (!groups[cat]) groups[cat] = [];
+      groups[cat].push(r);
+    }
+    let out = `<h1>📚 Curated Library & Bookmark Vault (${BUNDLE.resources.length})</h1>
+      <p style="color:var(--muted)">Hand-picked high-signal references from your bookmark & backlog sweeps — organized by track so you never dig through raw bookmark dumps again.</p>`;
+    for (const [cat, items] of Object.entries(groups)) {
+      out += `<h2>${esc(cat)} (${items.length})</h2><div class="res-grid">` + items.map(r => `
         <a class="res-card" href="${esc(r.url)}" target="_blank" rel="noopener">
-          <div style="font-weight:700;margin-bottom:4px">${r.kind === 'pdf' ? '📄' : '🔗'} ${esc(r.title)}</div>
+          <div style="font-weight:700;margin-bottom:4px">${r.kind === 'pdf' ? '📄' : (r.kind === 'video' ? '🎬' : '🔗')} ${esc(r.title)}</div>
+          ${r.note ? `<div style="font-size:12px;color:var(--muted);margin-bottom:6px">${esc(r.note)}</div>` : ''}
           <div style="font-size:12px;color:var(--accent)">Open ↗</div>
         </a>`).join('') + `</div>`;
+    }
+    el.innerHTML = out;
     return;
   }
   el.innerHTML = renderSchedule();
@@ -886,7 +1138,9 @@ function render() { renderHeaderHud(); renderSidebar(); renderContent(); }
 
 document.getElementById('searchBox').addEventListener('input', e => { SEARCH_Q = e.target.value; renderContent(); });
 document.addEventListener('keydown', e => {
-  if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); document.getElementById('searchBox').focus(); }
+  if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+    e.preventDefault(); document.getElementById('searchBox').focus();
+  }
 });
 document.getElementById('themeBtn').addEventListener('click', () => {
   const cur = document.documentElement.getAttribute('data-theme');
@@ -992,6 +1246,29 @@ def make_handler(runbook_dir: Path):
                 self._json(200, {"ok": True, "state": state})
                 return
 
+            if self.path == "/api/run_code":
+                qid = body.get("id", "")
+                user_code = body.get("code", "")
+                qdata = load_json(questions_file) if questions_file.is_file() else {"questions": []}
+                q = next((x for x in qdata.get("questions", []) if x["id"] == qid), None)
+                if not q or q.get("type") != "Code":
+                    self._json(404, {"error": "unknown code question"})
+                    return
+                res = execute_code_question(q, user_code)
+                with LOCK:
+                    state = load_state(state_file)
+                    state.setdefault("code_drafts", {})[qid] = user_code
+                    state["attempts"][qid] = {
+                        "picked": ["PASS" if res["passed"] else "FAIL"],
+                        "correct": bool(res["passed"]),
+                        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                    }
+                    if not res["passed"]:
+                        state["flagged"][qid] = True
+                    save_state(state_file, state)
+                self._json(200, {"ok": True, "result": res, "state": state})
+                return
+
             if self.path == "/api/flag":
                 qid = body.get("id", "")
                 with LOCK:
@@ -1040,6 +1317,7 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8742)
     parser.add_argument("--validate", action="store_true", help="Validate runbook and exit")
+    parser.add_argument("--test-solutions", action="store_true", help="With --validate: compile & run reference solutions for Code questions")
     parser.add_argument("--init", metavar="DIR", help="Scaffold a starter runbook and exit")
     parser.add_argument("--open", action="store_true", help="Open runbook in default browser")
     args = parser.parse_args()
@@ -1049,7 +1327,7 @@ def main() -> None:
 
     runbook_dir = Path(args.dir).expanduser().resolve()
     if args.validate:
-        sys.exit(validate_runbook(runbook_dir))
+        sys.exit(validate_runbook(runbook_dir, test_solutions=args.test_solutions))
 
     if not (runbook_dir / "manifest.json").is_file():
         print(f"ERROR: No manifest.json found in {runbook_dir}. Run with --init first.", file=sys.stderr)

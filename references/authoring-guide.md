@@ -26,9 +26,9 @@ Every runbook should follow a 3-act arc:
 | Domain | Chapters (`01..N`) | Quiz Style |
 |---|---|---|
 | **University / Cert Exam** | 1 chapter per module/unit, anchored to official question pool or lecture traps | `MCQ` + `Multiple Answers` mirroring exact exam edge cases |
-| **DSA Patterns** | 1 chapter per pattern cluster (Sliding Window, Monotonic Stack, Trees/LCA, Graphs/Topo/Dijkstra, DP, Intervals, Heaps) | Pattern-recognition `MCQ` (given constraints N=1e5 + condition X, which pattern + invariant?), off-by-one bug traps, and `Recall` complexity/invariant checks |
+| **DSA Patterns** | 1 chapter per pattern cluster (Sliding Window, Monotonic Stack, Trees/LCA, Graphs/Topo/Dijkstra, DP, Intervals, Heaps) | Pattern-recognition `MCQ`, off-by-one bug traps, `Recall` invariant checks, **AND 2+ runnable `Code` exercises per chapter** compiled & tested locally |
 | **System Design E2E** | Core primitives (Storage/Indexes, Replication/Consensus, Caching/Queues, Partitioning) + E2E Case Studies | Failure-mode `MCQ`, trade-off `Multiple Answers`, and `Recall` back-of-the-envelope / bottleneck drills |
-| **Codebase / Tech Deep Dive** | Architecture layers, request lifecycle, concurrency/locking, failure recovery | Trace-the-bug `MCQ` + `Recall` production incident drills |
+| **Codebase / LLD / Tech Deep Dive** | Architecture layers, request lifecycle, concurrency/locking, failure recovery | Trace-the-bug `MCQ` + `Recall` production incident drills + runnable `Code` exercises |
 
 ## 3. Writing High-Signal Questions (`questions.json`)
 

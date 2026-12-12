@@ -56,19 +56,20 @@ Write every chapter to be **scannable, concrete, and mechanism-first** (never fl
 - Tie abstract rules to concrete numbers, complexity bounds, failure modes, or code traces.
 - Keep each chapter focused (~20–45 min read) so the learner finishes the chapter and hits the Blind Quiz in the same sitting.
 
-### Step 3 — Author Blind Drills (`questions.json`)
+### Step 3 — Author Blind Drills & Hands-On Coding Exercises (`questions.json`)
 Use `templates/questions.json` as the exact schema. Every core chapter gets a matching `module` with **8–40 high-signal questions**:
 - **`MCQ`**: Single best answer testing mechanism, trade-off, or subtle distinction.
 - **`Multiple Answers`**: Check-all-that-apply (`correct` array with 2+ keys) for multi-property invariants.
 - **`Recall`**: Open-ended blind prompt (e.g., *Trace complexity and invariant* or *Design the failure mode*) — hides answer until the learner clicks **Reveal**, then self-grades **Got It / Missed It**.
+- **`Code` (MANDATORY whenever the topic involves DSA, programming, LLD, or algorithms)**: In-browser runnable coding exercise (`lang`: `"cpp"`, `"python"`, or `"js"`). Must include `starter_code`, `test_code` (with real `assert(...)` edge-case tests), `solution_code`, `correct: ["PASS"]`, and `why`. The learner types code directly in the runbook UI and clicks **Compile & Run Tests** to compile and execute locally.
 - Every question MUST include a sharp **`why`** explanation explaining *both* why the right answer holds and why the main distractor fails.
 
 ### Step 4 — Write `manifest.json` & Validate
-1. Create `manifest.json` from `templates/manifest.json`, linking every chapter file, its paired `quiz` module ID (or `null`), and curated `resources` (external URLs or `/files/...` local PDFs).
-2. Validate the runbook before launching:
+1. Create `manifest.json` from `templates/manifest.json`, linking every chapter file, its paired `quiz` module ID (or `null`), and curated `resources` (grouped by `category`, with optional `note` and `kind`: `"link"`, `"video"`, or `"pdf"`).
+2. Validate the runbook (and compile-test all reference `Code` solutions) before launching:
 
 ```bash
-python3 <SKILL_DIR>/scripts/runbook_server.py --dir /path/to/my-topic-runbook --validate
+python3 <SKILL_DIR>/scripts/runbook_server.py --dir /path/to/my-topic-runbook --validate --test-solutions
 ```
 
 ### Step 5 — Launch & Verify
